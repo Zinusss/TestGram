@@ -30,7 +30,7 @@ private enum NativeGlassRuntime {
             return nil
         }
         let sel = NSSelectorFromString("effectWithStyle:")
-        guard let imp = clsObj.method(for: sel) else {
+        guard clsObj.responds(to: sel), let imp = clsObj.method(for: sel) else {
             return nil
         }
         let create = unsafeBitCast(imp, to: EffectWithStyleMethod.self)
@@ -38,12 +38,12 @@ private enum NativeGlassRuntime {
             return nil
         }
         let setTintSel = NSSelectorFromString("setTintColor:")
-        if let tintImp = effect.method(for: setTintSel) {
+        if effect.responds(to: setTintSel), let tintImp = effect.method(for: setTintSel) {
             let setTint = unsafeBitCast(tintImp, to: SetColorMethod.self)
             setTint(effect, setTintSel, tintColor)
         }
         let setInteractiveSel = NSSelectorFromString("setInteractive:")
-        if let interactiveImp = effect.method(for: setInteractiveSel) {
+        if effect.responds(to: setInteractiveSel), let interactiveImp = effect.method(for: setInteractiveSel) {
             let setInteractive = unsafeBitCast(interactiveImp, to: SetBoolMethod.self)
             setInteractive(effect, setInteractiveSel, isInteractive)
         }
@@ -55,11 +55,11 @@ private enum NativeGlassRuntime {
             return nil
         }
         let newSel = NSSelectorFromString("new")
-        guard let effect = clsObj.perform(newSel)?.takeRetainedValue() as? UIVisualEffect else {
+        guard clsObj.responds(to: newSel), let effect = clsObj.perform(newSel)?.takeRetainedValue() as? UIVisualEffect else {
             return nil
         }
         let setSpacingSel = NSSelectorFromString("setSpacing:")
-        if let spacingImp = effect.method(for: setSpacingSel) {
+        if effect.responds(to: setSpacingSel), let spacingImp = effect.method(for: setSpacingSel) {
             let setSpacing = unsafeBitCast(spacingImp, to: SetSpacingMethod.self)
             setSpacing(effect, setSpacingSel, spacing)
         }
@@ -73,7 +73,7 @@ private enum NativeGlassRuntime {
             return nil
         }
         let fixedSel = NSSelectorFromString("fixedRadius:")
-        guard let fixedImp = radiusCls.method(for: fixedSel) else {
+        guard radiusCls.responds(to: fixedSel), let fixedImp = radiusCls.method(for: fixedSel) else {
             return nil
         }
         let makeRadius = unsafeBitCast(fixedImp, to: FixedRadiusMethod.self)
@@ -717,6 +717,7 @@ public class GlassBackgroundView: UIView {
             
             self.foregroundView = nil
             self.shadowView = nil
+            self.appliedNativeEffectState = (false, nil, false)
         } else {
             self.legacyView = LegacyGlassView(frame: CGRect())
             let legacyHighlightContainerView = UIView()
@@ -734,7 +735,7 @@ public class GlassBackgroundView: UIView {
         
         self.maskContainerView = UIView()
         self.maskContainerView.backgroundColor = .white
-        if let filter = CALayer.luminanceToAlpha() {
+        if self.foregroundView != nil, let filter = CALayer.luminanceToAlpha() {
             self.maskContainerView.layer.filters = [filter]
         }
         

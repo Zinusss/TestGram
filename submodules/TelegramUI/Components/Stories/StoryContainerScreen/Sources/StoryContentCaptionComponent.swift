@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import AppBundle
 import Display
 import ComponentFlow
 import MultilineTextComponent
@@ -214,7 +215,7 @@ final class StoryContentCaptionComponent: Component {
         private var codeHighlightState: (specs: [CachedMessageSyntaxHighlight.Spec], disposable: Disposable)?
                 
         private static let shadowImage: UIImage? = {
-            UIImage(named: "Stories/PanelGradient")
+            UIImage(bundleImageName: "Stories/PanelGradient")
         }()
         
         override init(frame: CGRect) {

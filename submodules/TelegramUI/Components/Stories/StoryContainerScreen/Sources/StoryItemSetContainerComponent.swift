@@ -438,7 +438,7 @@ public final class StoryItemSetContainerComponent: Component {
     }
     
     private static let shadowImage: UIImage? = {
-        UIImage(named: "Stories/PanelGradient")
+        UIImage(bundleImageName: "Stories/PanelGradient")
     }()
     
     enum ViewListDisplayState {

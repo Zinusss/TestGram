@@ -161,7 +161,7 @@ public class ContactsController: ViewController {
         
         let icon: UIImage?
         if useSpecialTabBarIcons() {
-            icon = UIImage(bundleImageName: "Chat List/Tabs/Holiday/IconContacts")
+            icon = UIImage(bundleImageName: "Chat List/Tabs/Holiday/IconContacts") ?? UIImage(bundleImageName: "Chat List/Tabs/IconContacts")
         } else {
             icon = UIImage(bundleImageName: "Chat List/Tabs/IconContacts")
         }

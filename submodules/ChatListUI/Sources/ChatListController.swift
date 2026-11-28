@@ -348,7 +348,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                     
                     let icon: UIImage?
                     if useSpecialTabBarIcons() {
-                        icon = UIImage(bundleImageName: "Chat List/Tabs/Holiday/IconChats")
+                        icon = UIImage(bundleImageName: "Chat List/Tabs/Holiday/IconChats") ?? UIImage(bundleImageName: "Chat List/Tabs/IconChats")
                     } else {
                         icon = UIImage(bundleImageName: "Chat List/Tabs/IconChats")
                     }

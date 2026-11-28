@@ -112,13 +112,13 @@ NSBundle * _Nonnull getAppBundle() {
         Dl_info dlInfo = {0};
         if (dladdr((const void *)&getAppBundle, &dlInfo) != 0 && dlInfo.dli_fname != NULL) {
             NSURL *binaryURL = [NSURL fileURLWithFileSystemRepresentation:dlInfo.dli_fname isDirectory:NO relativeToURL:nil];
-            resolved = ggResolveAppBundleFromURL(binaryURL, YES, NO);
+            resolved = ggResolveAppBundleFromURL(binaryURL, YES, YES);
         }
         
         // 2. Walk up from GGAppBundleAnchor's bundle to the enclosing .app
         NSBundle *selfBundle = ggGetSelfBundle();
         if (resolved == nil && selfBundle != nil) {
-            resolved = ggResolveAppBundleFromURL(selfBundle.bundleURL, YES, NO);
+            resolved = ggResolveAppBundleFromURL(selfBundle.bundleURL, YES, YES);
         }
         
         // 3. Inspect [NSBundle mainBundle] (unwrapping .appex / .framework / .Frameworks) with host markers

@@ -1,6 +1,7 @@
 import UIKit
 import AsyncDisplayKit
 import Display
+import AppBundle
 import HierarchyTrackingLayer
 
 public final class ShimmerEffectForegroundView: UIView {
@@ -175,7 +176,7 @@ public final class ShimmerEffectForegroundView: UIView {
 }
 
 private let shadowImage: UIImage? = {
-    UIImage(named: "Stories/PanelGradient")
+    UIImage(bundleImageName: "Stories/PanelGradient")
 }()
 
 public final class ShimmerEffectForegroundNode: ASDisplayNode {
@@ -241,7 +242,7 @@ public final class ShimmerEffectForegroundNode: ASDisplayNode {
                 context.clear(CGRect(origin: CGPoint(), size: size))
                 
                 //let foregroundColor = foregroundColor //.withAlphaComponent(min(1.0, baseAlpha * 3.0))
-                if let shadowImage {
+                if let shadowImage, let shadowCgImage = shadowImage.cgImage {
                     UIGraphicsPushContext(context)
                     
                     for i in 0 ..< 2 {
@@ -252,7 +253,7 @@ public final class ShimmerEffectForegroundNode: ASDisplayNode {
                         context.rotate(by: CGFloat(i == 0 ? 1.0 : -1.0) * CGFloat.pi * 0.5)
                         let adjustedRect = CGRect(origin: CGPoint(x: -shadowFrame.height * 0.5, y: -shadowFrame.width * 0.5), size: CGSize(width: shadowFrame.height, height: shadowFrame.width))
                         
-                        context.clip(to: adjustedRect, mask: shadowImage.cgImage!)
+                        context.clip(to: adjustedRect, mask: shadowCgImage)
                         context.setFillColor(foregroundColor.cgColor)
                         context.fill(adjustedRect)
                         

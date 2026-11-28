@@ -6869,7 +6869,7 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
             
             let icon: UIImage?
             if useSpecialTabBarIcons() {
-                icon = UIImage(bundleImageName: "Chat List/Tabs/Holiday/IconSettings")
+                icon = UIImage(bundleImageName: "Chat List/Tabs/Holiday/IconSettings") ?? UIImage(bundleImageName: "Chat List/Tabs/IconSettings")
             } else {
                 icon = UIImage(bundleImageName: "Chat List/Tabs/IconSettings")
             }
