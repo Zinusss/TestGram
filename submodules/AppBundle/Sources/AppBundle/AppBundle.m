@@ -1,6 +1,13 @@
 #import <AppBundle/AppBundle.h>
+#import <dlfcn.h>
 #import <stdatomic.h>
 #import <os/lock.h> // GHOST: icon packs (the table's lock)
+
+@interface GGAppBundleAnchor : NSObject
+@end
+
+@implementation GGAppBundleAnchor
+@end
 
 // GHOST: icon packs — see GGAppBundleSetImageOverrides in AppBundle.h. While no pack is enabled a
 // lookup is one atomic load of a flag. Otherwise a reader takes a strong reference to the current
@@ -50,117 +57,213 @@ static NSDictionary<NSString *, UIImage *> * _Nullable ggCurrentImageOverrides(v
     return table;
 }
 
+static BOOL ggBundleIsHostApp(NSBundle * _Nullable bundle, BOOL requireHostMarkers) {
+    if (bundle == nil) {
+        return NO;
+    }
+    if ([bundle pathForResource:@"Assets" ofType:@"car"] == nil) {
+        return NO;
+    }
+    if (!requireHostMarkers) {
+        return YES;
+    }
+    return [bundle pathForResource:@"PresentationStrings" ofType:@"data"] != nil ||
+           [bundle pathForResource:@"PhoneCountries" ofType:@"txt"] != nil;
+}
+
+static NSBundle * _Nullable ggResolveAppBundleFromURL(NSURL * _Nullable startURL, BOOL requireHostMarkers, BOOL allowDirectDir) {
+    if (startURL == nil) {
+        return nil;
+    }
+    NSURL *current = [startURL URLByStandardizingPath];
+    for (int depth = 0; depth < 6 && current != nil; depth++) {
+        NSString *ext = [[current pathExtension] lowercaseString];
+        if ([ext isEqualToString:@"app"] || (allowDirectDir && ext.length == 0)) {
+            NSBundle *candidate = [NSBundle bundleWithURL:current];
+            if (ggBundleIsHostApp(candidate, requireHostMarkers)) {
+                return candidate;
+            }
+        }
+        NSURL *parent = [current URLByDeletingLastPathComponent];
+        if (parent == nil || [parent isEqual:current]) {
+            break;
+        }
+        current = parent;
+    }
+    return nil;
+}
+
+static NSBundle * _Nullable ggGetSelfBundle(void) {
+    static NSBundle *selfBundle = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        selfBundle = [NSBundle bundleForClass:[GGAppBundleAnchor class]];
+    });
+    return selfBundle;
+}
+
 NSBundle * _Nonnull getAppBundle() {
     static NSBundle *appBundle = nil;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        NSBundle *bundle = [NSBundle mainBundle];
-        NSString *ext = [bundle.bundleURL pathExtension];
-        if ([ext isEqualToString:@"appex"]) {
-            bundle = [NSBundle bundleWithURL:[[bundle.bundleURL URLByDeletingLastPathComponent] URLByDeletingLastPathComponent]];
-        } else if ([ext isEqualToString:@"framework"]) {
-            bundle = [NSBundle bundleWithURL:[[bundle.bundleURL URLByDeletingLastPathComponent] URLByDeletingLastPathComponent]];
-        } else if ([ext isEqualToString:@"Frameworks"]) {
-            bundle = [NSBundle bundleWithURL:[bundle.bundleURL URLByDeletingLastPathComponent]];
+        NSBundle *resolved = nil;
+        
+        // 1. Walk up from the loaded image path containing AppBundle (works in LiveContainer / dynamic frameworks)
+        Dl_info dlInfo = {0};
+        if (dladdr((const void *)&getAppBundle, &dlInfo) != 0 && dlInfo.dli_fname != NULL) {
+            NSURL *binaryURL = [NSURL fileURLWithFileSystemRepresentation:dlInfo.dli_fname isDirectory:NO relativeToURL:nil];
+            resolved = ggResolveAppBundleFromURL(binaryURL, YES, NO);
         }
-        if (bundle == nil) {
-            bundle = [NSBundle mainBundle];
+        
+        // 2. Walk up from GGAppBundleAnchor's bundle to the enclosing .app
+        NSBundle *selfBundle = ggGetSelfBundle();
+        if (resolved == nil && selfBundle != nil) {
+            resolved = ggResolveAppBundleFromURL(selfBundle.bundleURL, YES, NO);
         }
-        appBundle = bundle;
+        
+        // 3. Inspect [NSBundle mainBundle] (unwrapping .appex / .framework / .Frameworks) with host markers
+        NSBundle *mainBundle = [NSBundle mainBundle];
+        if (resolved == nil && mainBundle != nil) {
+            resolved = ggResolveAppBundleFromURL(mainBundle.bundleURL, YES, NO);
+        }
+        
+        // 4. Retry resolving without strict host markers (e.g. unit test harnesses with only Assets.car)
+        if (resolved == nil && dlInfo.dli_fname != NULL) {
+            NSURL *binaryURL = [NSURL fileURLWithFileSystemRepresentation:dlInfo.dli_fname isDirectory:NO relativeToURL:nil];
+            resolved = ggResolveAppBundleFromURL(binaryURL, NO, YES);
+        }
+        if (resolved == nil && selfBundle != nil) {
+            resolved = ggResolveAppBundleFromURL(selfBundle.bundleURL, NO, YES);
+        }
+        if (resolved == nil && mainBundle != nil) {
+            resolved = ggResolveAppBundleFromURL(mainBundle.bundleURL, NO, YES);
+        }
+        
+        // 5. One-time scan of loaded bundles
+        if (resolved == nil) {
+            for (NSBundle *b in [NSBundle allBundles]) {
+                if (ggBundleIsHostApp(b, YES)) {
+                    resolved = b;
+                    break;
+                }
+            }
+            if (resolved == nil) {
+                for (NSBundle *b in [NSBundle allBundles]) {
+                    NSString *ext = [[b.bundleURL pathExtension] lowercaseString];
+                    if (![ext isEqualToString:@"bundle"] && ![ext isEqualToString:@"appex"] && ggBundleIsHostApp(b, NO)) {
+                        resolved = b;
+                        break;
+                    }
+                }
+            }
+        }
+        
+        // 6. Upstream path-extension fallback
+        if (resolved == nil) {
+            NSBundle *bundle = mainBundle;
+            NSString *ext = [bundle.bundleURL pathExtension];
+            if ([ext isEqualToString:@"appex"] || [ext isEqualToString:@"framework"]) {
+                bundle = [NSBundle bundleWithURL:[[bundle.bundleURL URLByDeletingLastPathComponent] URLByDeletingLastPathComponent]];
+            } else if ([ext isEqualToString:@"Frameworks"]) {
+                bundle = [NSBundle bundleWithURL:[bundle.bundleURL URLByDeletingLastPathComponent]];
+            }
+            resolved = bundle ?: mainBundle;
+        }
+        
+        appBundle = resolved ?: [NSBundle mainBundle];
     });
     
     return appBundle;
 }
 
+static UIImage * _Nullable ggRasterizeTemplateSymbol(NSString * _Nonnull symbolName) {
+    UIImage *sym = [UIImage systemImageNamed:symbolName];
+    if (sym == nil) {
+        return nil;
+    }
+    CGSize drawSize = sym.size;
+    if (drawSize.width < 1.0 || drawSize.height < 1.0) {
+        drawSize = CGSizeMake(20.0, 20.0);
+    }
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+    format.opaque = NO;
+    format.scale = 0.0;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:drawSize format:format];
+    UIImage *whiteSym = [sym imageWithTintColor:[UIColor whiteColor] renderingMode:UIImageRenderingModeAlwaysOriginal];
+    UIImage *rendered = [renderer imageWithActions:^(UIGraphicsImageRendererContext * _Nonnull rendererContext) {
+        (void)rendererContext;
+        [whiteSym drawInRect:CGRectMake(0.0, 0.0, drawSize.width, drawSize.height)];
+    }];
+    return [rendered imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+}
+
 static UIImage * _Nullable ggFallbackSystemImage(NSString * _Nonnull bundleImageName) {
+    NSString *symbolName = nil;
     if ([bundleImageName containsString:@"AddMember"] || [bundleImageName containsString:@"addcontact"] || [bundleImageName containsString:@"NewContact"] || [bundleImageName containsString:@"AddPerson"]) {
-        return [UIImage systemImageNamed:@"person.badge.plus"];
+        symbolName = @"person.badge.plus";
+    } else if ([bundleImageName containsString:@"InviteActionIcon"] || [bundleImageName containsString:@"Invite"]) {
+        symbolName = @"square.and.arrow.up";
+    } else if ([bundleImageName containsString:@"CreateGroup"]) {
+        symbolName = @"person.2";
+    } else if ([bundleImageName containsString:@"CreateChannel"]) {
+        symbolName = @"megaphone";
+    } else if ([bundleImageName containsString:@"LinkActionIcon"] || [bundleImageName containsString:@"linkIcon"] || [bundleImageName containsString:@"ShareLink"]) {
+        symbolName = @"link";
+    } else if ([bundleImageName containsString:@"AddBirthday"]) {
+        symbolName = @"gift";
+    } else if ([bundleImageName containsString:@"SubtitleArrow"] || [bundleImageName containsString:@"InlineTextRightArrow"] || [bundleImageName containsString:@"TextArrowRight"]) {
+        symbolName = @"chevron.right";
+    } else if ([bundleImageName containsString:@"ExpandingItem"]) {
+        symbolName = @"chevron.down";
+    } else if ([bundleImageName containsString:@"ToastImprovingVideo"]) {
+        symbolName = @"video";
+    } else if ([bundleImageName containsString:@"Translate"]) {
+        symbolName = @"character.book.closed";
+    } else if ([bundleImageName containsString:@"Lock"]) {
+        symbolName = @"lock";
+    } else if ([bundleImageName containsString:@"CameraGalleryIcon"]) {
+        symbolName = @"photo";
+    } else if ([bundleImageName containsString:@"CameraFlashIcon"]) {
+        symbolName = @"bolt";
+    } else if ([bundleImageName containsString:@"ReplyQuoteIcon"] || [bundleImageName containsString:@"Quote"]) {
+        symbolName = @"quote.opening";
+    } else if ([bundleImageName containsString:@"TextCodeIcon"] || [bundleImageName containsString:@"Code"]) {
+        symbolName = @"chevron.left.forwardslash.chevron.right";
+    } else if ([bundleImageName containsString:@"Delete"] || [bundleImageName containsString:@"trash"] || [bundleImageName containsString:@"RemoveItem"]) {
+        symbolName = @"trash";
+    } else if ([bundleImageName containsString:@"Time"] || [bundleImageName containsString:@"Timer"]) {
+        symbolName = @"clock";
+    } else if ([bundleImageName containsString:@"Ban"]) {
+        symbolName = @"nosign";
+    } else if ([bundleImageName containsString:@"Tag"]) {
+        symbolName = @"tag";
+    } else if ([bundleImageName containsString:@"ReadingList"]) {
+        symbolName = @"bookmark";
+    } else if ([bundleImageName containsString:@"AddItem"] || [bundleImageName containsString:@"AddIcon"]) {
+        symbolName = @"plus";
+    } else if ([bundleImageName containsString:@"PremiumIcon"]) {
+        symbolName = @"star.fill";
+    } else if ([bundleImageName containsString:@"QrIcon"]) {
+        symbolName = @"qrcode";
+    } else if ([bundleImageName containsString:@"NavigationMore"]) {
+        symbolName = @"ellipsis";
+    } else if ([bundleImageName containsString:@"Back"]) {
+        symbolName = @"chevron.backward";
+    } else if ([bundleImageName containsString:@"Close"]) {
+        symbolName = @"xmark";
+    } else if ([bundleImageName containsString:@"Done"]) {
+        symbolName = @"checkmark";
+    } else if ([bundleImageName containsString:@"Undo"]) {
+        symbolName = @"arrow.uturn.backward";
+    } else if ([bundleImageName containsString:@"Fill"]) {
+        symbolName = @"paintbrush";
+    } else if ([bundleImageName containsString:@"Stroke"]) {
+        symbolName = @"pencil.tip";
     }
-    if ([bundleImageName containsString:@"InviteActionIcon"] || [bundleImageName containsString:@"Invite"]) {
-        return [UIImage systemImageNamed:@"square.and.arrow.up"];
+    if (symbolName == nil) {
+        return nil;
     }
-    if ([bundleImageName containsString:@"CreateGroup"]) {
-        return [UIImage systemImageNamed:@"person.2"];
-    }
-    if ([bundleImageName containsString:@"CreateChannel"]) {
-        return [UIImage systemImageNamed:@"megaphone"];
-    }
-    if ([bundleImageName containsString:@"LinkActionIcon"] || [bundleImageName containsString:@"linkIcon"] || [bundleImageName containsString:@"ShareLink"]) {
-        return [UIImage systemImageNamed:@"link"];
-    }
-    if ([bundleImageName containsString:@"AddBirthday"]) {
-        return [UIImage systemImageNamed:@"gift"];
-    }
-    if ([bundleImageName containsString:@"SubtitleArrow"] || [bundleImageName containsString:@"InlineTextRightArrow"] || [bundleImageName containsString:@"TextArrowRight"]) {
-        return [UIImage systemImageNamed:@"chevron.right"];
-    }
-    if ([bundleImageName containsString:@"ToastImprovingVideo"]) {
-        return [UIImage systemImageNamed:@"video"];
-    }
-    if ([bundleImageName containsString:@"Translate"]) {
-        return [UIImage systemImageNamed:@"character.book.closed"];
-    }
-    if ([bundleImageName containsString:@"Lock"]) {
-        return [UIImage systemImageNamed:@"lock"];
-    }
-    if ([bundleImageName containsString:@"CameraGalleryIcon"]) {
-        return [UIImage systemImageNamed:@"photo"];
-    }
-    if ([bundleImageName containsString:@"CameraFlashIcon"]) {
-        return [UIImage systemImageNamed:@"bolt"];
-    }
-    if ([bundleImageName containsString:@"ReplyQuoteIcon"] || [bundleImageName containsString:@"Quote"]) {
-        return [UIImage systemImageNamed:@"quote.opening"];
-    }
-    if ([bundleImageName containsString:@"TextCodeIcon"] || [bundleImageName containsString:@"Code"]) {
-        return [UIImage systemImageNamed:@"chevron.left.forwardslash.chevron.right"];
-    }
-    if ([bundleImageName containsString:@"Delete"] || [bundleImageName containsString:@"trash"] || [bundleImageName containsString:@"RemoveItem"]) {
-        return [UIImage systemImageNamed:@"trash"];
-    }
-    if ([bundleImageName containsString:@"Time"] || [bundleImageName containsString:@"Timer"]) {
-        return [UIImage systemImageNamed:@"clock"];
-    }
-    if ([bundleImageName containsString:@"Ban"]) {
-        return [UIImage systemImageNamed:@"nosign"];
-    }
-    if ([bundleImageName containsString:@"Tag"]) {
-        return [UIImage systemImageNamed:@"tag"];
-    }
-    if ([bundleImageName containsString:@"ReadingList"]) {
-        return [UIImage systemImageNamed:@"bookmark"];
-    }
-    if ([bundleImageName containsString:@"AddItem"] || [bundleImageName containsString:@"AddIcon"]) {
-        return [UIImage systemImageNamed:@"plus"];
-    }
-    if ([bundleImageName containsString:@"PremiumIcon"]) {
-        return [UIImage systemImageNamed:@"star.fill"];
-    }
-    if ([bundleImageName containsString:@"QrIcon"]) {
-        return [UIImage systemImageNamed:@"qrcode"];
-    }
-    if ([bundleImageName containsString:@"NavigationMore"]) {
-        return [UIImage systemImageNamed:@"ellipsis"];
-    }
-    if ([bundleImageName containsString:@"Back"]) {
-        return [UIImage systemImageNamed:@"chevron.backward"];
-    }
-    if ([bundleImageName containsString:@"Close"]) {
-        return [UIImage systemImageNamed:@"xmark"];
-    }
-    if ([bundleImageName containsString:@"Done"]) {
-        return [UIImage systemImageNamed:@"checkmark"];
-    }
-    if ([bundleImageName containsString:@"Undo"]) {
-        return [UIImage systemImageNamed:@"arrow.uturn.backward"];
-    }
-    if ([bundleImageName containsString:@"Fill"]) {
-        return [UIImage systemImageNamed:@"paintbrush"];
-    }
-    if ([bundleImageName containsString:@"Stroke"]) {
-        return [UIImage systemImageNamed:@"pencil.tip"];
-    }
-    return nil;
+    return ggRasterizeTemplateSymbol(symbolName);
 }
 
 @implementation UIImage (AppBundle)
@@ -190,6 +293,7 @@ static UIImage * _Nullable ggFallbackSystemImage(NSString * _Nonnull bundleImage
     }
     
     NSBundle *appBundle = getAppBundle();
+    NSBundle *selfBundle = ggGetSelfBundle();
     NSBundle *mainBundle = [NSBundle mainBundle];
     UIImage *image = nil;
     
@@ -198,49 +302,33 @@ static UIImage * _Nullable ggFallbackSystemImage(NSString * _Nonnull bundleImage
         image = [UIImage imageNamed:bundleImageName inBundle:appBundle compatibleWithTraitCollection:nil];
     }
     
-    // 2. Lookup in [NSBundle mainBundle] if distinct
-    if (image == nil && mainBundle != nil && mainBundle != appBundle) {
+    // 2. Lookup in AppBundle's enclosing framework/bundle if distinct
+    if (image == nil && selfBundle != nil && selfBundle != appBundle) {
+        image = [UIImage imageNamed:bundleImageName inBundle:selfBundle compatibleWithTraitCollection:nil];
+    }
+    
+    // 3. Lookup in [NSBundle mainBundle] if distinct
+    if (image == nil && mainBundle != nil && mainBundle != appBundle && mainBundle != selfBundle) {
         image = [UIImage imageNamed:bundleImageName inBundle:mainBundle compatibleWithTraitCollection:nil];
     }
     
-    // 3. Fallback to imageNamed: directly
+    // 4. Fallback to imageNamed: directly
     if (image == nil) {
         image = [UIImage imageNamed:bundleImageName];
     }
     
-    // 4. Try lastPathComponent if bundleImageName contains directories (e.g. "Contact List/AddMemberIcon")
+    // 5. Try lastPathComponent within Telegram's own bundles (e.g. "Contact List/AddMemberIcon")
     NSString *lastComponent = [bundleImageName lastPathComponent];
     if (image == nil && lastComponent.length > 0 && ![lastComponent isEqualToString:bundleImageName]) {
         if (appBundle != nil) {
             image = [UIImage imageNamed:lastComponent inBundle:appBundle compatibleWithTraitCollection:nil];
         }
-        if (image == nil && mainBundle != nil && mainBundle != appBundle) {
-            image = [UIImage imageNamed:lastComponent inBundle:mainBundle compatibleWithTraitCollection:nil];
-        }
-        if (image == nil) {
-            image = [UIImage imageNamed:lastComponent];
+        if (image == nil && selfBundle != nil && selfBundle != appBundle) {
+            image = [UIImage imageNamed:lastComponent inBundle:selfBundle compatibleWithTraitCollection:nil];
         }
     }
     
-    // 5. Try ChatController / TelegramUI framework bundle if dynamically linked
-    if (image == nil) {
-        static NSBundle *telegramUIBundle = nil;
-        static dispatch_once_t tOnce;
-        dispatch_once(&tOnce, ^{
-            Class cls = NSClassFromString(@"ChatController") ?: NSClassFromString(@"TelegramUI_ChatController");
-            if (cls != nil) {
-                telegramUIBundle = [NSBundle bundleForClass:cls];
-            }
-        });
-        if (telegramUIBundle != nil && telegramUIBundle != appBundle && telegramUIBundle != mainBundle) {
-            image = [UIImage imageNamed:bundleImageName inBundle:telegramUIBundle compatibleWithTraitCollection:nil];
-            if (image == nil && lastComponent.length > 0 && ![lastComponent isEqualToString:bundleImageName]) {
-                image = [UIImage imageNamed:lastComponent inBundle:telegramUIBundle compatibleWithTraitCollection:nil];
-            }
-        }
-    }
-    
-    // 6. Fast SF Symbol fallback for standard Telegram icons
+    // 6. Rasterized SF Symbol fallback (always CGImage-backed)
     if (image == nil) {
         image = ggFallbackSystemImage(bundleImageName);
     }

@@ -220,8 +220,15 @@ final class PeerInfoHeaderButtonNode: HighlightableButtonNode {
                 }
                 if let imageName = imageName, let image = generateTintedImage(image: UIImage(bundleImageName: imageName), color: .white) {
                     let imageRect = CGRect(origin: CGPoint(x: floor((size.width - image.size.width) / 2.0), y: floor((size.height - image.size.height) / 2.0)), size: image.size)
-                    context.clip(to: imageRect, mask: image.cgImage!)
-                    context.fill(imageRect)
+                    if let cgImage = image.cgImage {
+                        context.clip(to: imageRect, mask: cgImage)
+                        context.fill(imageRect)
+                    } else {
+                        UIGraphicsPushContext(context)
+                        UIColor.white.setFill()
+                        image.withRenderingMode(.alwaysTemplate).draw(in: imageRect)
+                        UIGraphicsPopContext()
+                    }
                 }
             })
         }

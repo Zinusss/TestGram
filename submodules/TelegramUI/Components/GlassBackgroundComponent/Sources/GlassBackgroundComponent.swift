@@ -7,6 +7,130 @@ import UIKitRuntimeUtils
 import CoreImage
 import AppBundle
 
+private enum NativeGlassRuntime {
+    static let glassEffectClass: AnyClass? = NSClassFromString("UIGlassEffect")
+    static let glassContainerEffectClass: AnyClass? = NSClassFromString("UIGlassContainerEffect")
+    private static let cornerConfigClass: AnyClass? = NSClassFromString("UICornerConfiguration")
+    private static let cornerRadiusClass: AnyClass? = NSClassFromString("UICornerRadius")
+
+    static var isSupported: Bool {
+        return self.glassEffectClass != nil && self.glassContainerEffectClass != nil
+    }
+
+    private typealias EffectWithStyleMethod = @convention(c) (AnyObject, Selector, Int) -> UIVisualEffect?
+    private typealias SetColorMethod = @convention(c) (AnyObject, Selector, UIColor?) -> Void
+    private typealias SetBoolMethod = @convention(c) (AnyObject, Selector, Bool) -> Void
+    private typealias SetSpacingMethod = @convention(c) (AnyObject, Selector, CGFloat) -> Void
+    private typealias FixedRadiusMethod = @convention(c) (AnyObject, Selector, CGFloat) -> NSObject?
+    private typealias CornersConfigMethod = @convention(c) (AnyObject, Selector, NSObject?, NSObject?, NSObject?, NSObject?) -> NSObject?
+    private typealias SetCornerConfigMethod = @convention(c) (UIView, Selector, NSObject?) -> Void
+
+    static func makeGlassEffect(style: Int, tintColor: UIColor?, isInteractive: Bool) -> UIVisualEffect? {
+        guard let clsObj = self.glassEffectClass as AnyObject as? NSObject else {
+            return nil
+        }
+        let sel = NSSelectorFromString("effectWithStyle:")
+        guard let imp = clsObj.method(for: sel) else {
+            return nil
+        }
+        let create = unsafeBitCast(imp, to: EffectWithStyleMethod.self)
+        guard let effect = create(clsObj, sel, style) else {
+            return nil
+        }
+        let setTintSel = NSSelectorFromString("setTintColor:")
+        if let tintImp = effect.method(for: setTintSel) {
+            let setTint = unsafeBitCast(tintImp, to: SetColorMethod.self)
+            setTint(effect, setTintSel, tintColor)
+        }
+        let setInteractiveSel = NSSelectorFromString("setInteractive:")
+        if let interactiveImp = effect.method(for: setInteractiveSel) {
+            let setInteractive = unsafeBitCast(interactiveImp, to: SetBoolMethod.self)
+            setInteractive(effect, setInteractiveSel, isInteractive)
+        }
+        return effect
+    }
+
+    static func makeGlassContainerEffect(spacing: CGFloat) -> UIVisualEffect? {
+        guard let clsObj = self.glassContainerEffectClass as AnyObject as? NSObjectProtocol else {
+            return nil
+        }
+        let newSel = NSSelectorFromString("new")
+        guard let effect = clsObj.perform(newSel)?.takeRetainedValue() as? UIVisualEffect else {
+            return nil
+        }
+        let setSpacingSel = NSSelectorFromString("setSpacing:")
+        if let spacingImp = effect.method(for: setSpacingSel) {
+            let setSpacing = unsafeBitCast(spacingImp, to: SetSpacingMethod.self)
+            setSpacing(effect, setSpacingSel, spacing)
+        }
+        return effect
+    }
+
+    static func makeCornerConfiguration(cornerRadii: GlassBackgroundView.CornerRadii) -> NSObject? {
+        guard let radiusCls = self.cornerRadiusClass as AnyObject as? NSObject,
+              let configCls = self.cornerConfigClass as AnyObject as? NSObject
+        else {
+            return nil
+        }
+        let fixedSel = NSSelectorFromString("fixedRadius:")
+        guard let fixedImp = radiusCls.method(for: fixedSel) else {
+            return nil
+        }
+        let makeRadius = unsafeBitCast(fixedImp, to: FixedRadiusMethod.self)
+        let tl = makeRadius(radiusCls, fixedSel, cornerRadii.topLeft)
+        let tr = makeRadius(radiusCls, fixedSel, cornerRadii.topRight)
+        let bl = makeRadius(radiusCls, fixedSel, cornerRadii.bottomLeft)
+        let br = makeRadius(radiusCls, fixedSel, cornerRadii.bottomRight)
+
+        let configSelectors = [
+            "configurationWithTopLeftRadius:topRightRadius:bottomLeftRadius:bottomRightRadius:",
+            "cornersWithTopLeftRadius:topRightRadius:bottomLeftRadius:bottomRightRadius:"
+        ]
+        for name in configSelectors {
+            let sel = NSSelectorFromString(name)
+            if configCls.responds(to: sel), let imp = configCls.method(for: sel) {
+                let makeConfig = unsafeBitCast(imp, to: CornersConfigMethod.self)
+                if let config = makeConfig(configCls, sel, tl, tr, bl, br) {
+                    return config
+                }
+            }
+        }
+        return nil
+    }
+
+    static func setCornerConfiguration(_ view: UIView, configuration: NSObject?) -> Bool {
+        let sel = NSSelectorFromString("setCornerConfiguration:")
+        guard view.responds(to: sel), let imp = view.method(for: sel) else {
+            return false
+        }
+        let setter = unsafeBitCast(imp, to: SetCornerConfigMethod.self)
+        setter(view, sel, configuration)
+        return true
+    }
+}
+
+private let legacyGlassImageCache: NSCache<NSString, UIImage> = {
+    let cache = NSCache<NSString, UIImage>()
+    cache.countLimit = 96
+    return cache
+}()
+
+private func legacyColorCacheKey(_ color: UIColor, isDark: Bool) -> String {
+    let resolved = color.resolvedColor(with: UITraitCollection(userInterfaceStyle: isDark ? .dark : .light))
+    var r: CGFloat = 0.0
+    var g: CGFloat = 0.0
+    var b: CGFloat = 0.0
+    var a: CGFloat = 0.0
+    if resolved.getRed(&r, green: &g, blue: &b, alpha: &a) {
+        return "\(Int((r * 255.0).rounded()))_\(Int((g * 255.0).rounded()))_\(Int((b * 255.0).rounded()))_\(Int((a * 1000.0).rounded()))"
+    }
+    var w: CGFloat = 0.0
+    if resolved.getWhite(&w, alpha: &a) {
+        return "w\(Int((w * 255.0).rounded()))_\(Int((a * 1000.0).rounded()))"
+    }
+    return "d\(resolved.hash)"
+}
+
 private final class ContentContainer: UIView {
     private let maskContentView: UIView
     
@@ -439,6 +563,7 @@ public class GlassBackgroundView: UIView {
     private final class ClippingShapeContext {
         let view: UIView
         private var maskLayer: CAShapeLayer?
+        private var hasNativeCornerConfiguration: Bool = false
         
         private(set) var shape: Shape?
         
@@ -453,20 +578,37 @@ public class GlassBackgroundView: UIView {
             case let .roundedRect(cornerRadius):
                 self.maskLayer = nil
                 self.view.layer.mask = nil
+                if self.hasNativeCornerConfiguration {
+                    self.hasNativeCornerConfiguration = false
+                    _ = NativeGlassRuntime.setCornerConfiguration(self.view, configuration: nil)
+                }
                 transition.setCornerRadius(layer: self.view.layer, cornerRadius: cornerRadius)
             case let .customRoundedRect(cornerRadii):
                 transition.setCornerRadius(layer: self.view.layer, cornerRadius: 0.0)
-                let maskLayer: CAShapeLayer
-                if let current = self.maskLayer {
-                    maskLayer = current
+                if #available(iOS 26.0, *), let cornerConfig = NativeGlassRuntime.makeCornerConfiguration(cornerRadii: cornerRadii) {
+                    self.maskLayer = nil
+                    self.view.layer.mask = nil
+                    self.hasNativeCornerConfiguration = true
+                    transition.animateView {
+                        _ = NativeGlassRuntime.setCornerConfiguration(self.view, configuration: cornerConfig)
+                    }
                 } else {
-                    maskLayer = CAShapeLayer()
-                    maskLayer.fillColor = UIColor.black.cgColor
-                    self.maskLayer = maskLayer
-                    self.view.layer.mask = maskLayer
+                    if self.hasNativeCornerConfiguration {
+                        self.hasNativeCornerConfiguration = false
+                        _ = NativeGlassRuntime.setCornerConfiguration(self.view, configuration: nil)
+                    }
+                    let maskLayer: CAShapeLayer
+                    if let current = self.maskLayer {
+                        maskLayer = current
+                    } else {
+                        maskLayer = CAShapeLayer()
+                        maskLayer.fillColor = UIColor.black.cgColor
+                        self.maskLayer = maskLayer
+                        self.view.layer.mask = maskLayer
+                    }
+                    transition.setFrame(layer: maskLayer, frame: CGRect(origin: CGPoint(), size: size))
+                    transition.setShapeLayerPath(layer: maskLayer, path: GlassBackgroundView.generateRoundedRectPath(size: size, cornerRadii: cornerRadii))
                 }
-                transition.setFrame(layer: maskLayer, frame: CGRect(origin: CGPoint(), size: size))
-                transition.setShapeLayerPath(layer: maskLayer, path: GlassBackgroundView.generateRoundedRectPath(size: size, cornerRadii: cornerRadii))
             }
         }
     }
@@ -512,6 +654,7 @@ public class GlassBackgroundView: UIView {
     private let contentContainer: ContentContainer
     
     private var innerBackgroundView: UIView?
+    private var appliedNativeEffectState: (isClear: Bool, color: UIColor?, isInteractive: Bool)?
     
     /// UIKit's liquid morph must target the effect view itself so the backdrop
     /// participates in the shape transition along with its content.
@@ -558,18 +701,36 @@ public class GlassBackgroundView: UIView {
     public static var useCustomGlassImpl: Bool = false
     
     public override init(frame: CGRect) {
-        self.legacyView = LegacyGlassView(frame: CGRect())
-        let legacyHighlightContainerView = UIView()
-        legacyHighlightContainerView.isUserInteractionEnabled = false
-        legacyHighlightContainerView.clipsToBounds = true
-        self.legacyHighlightContainerView = legacyHighlightContainerView
-        self.legacyHighlightClippingContext = ClippingShapeContext(view: legacyHighlightContainerView)
-        self.nativeView = nil
-        self.nativeViewClippingContext = nil
-        self.nativeParamsView = nil
-        self.foregroundView = UIImageView()
-        
-        self.shadowView = UIImageView()
+        if #available(iOS 26.0, *), !GlassBackgroundView.useCustomGlassImpl, let glassEffect = NativeGlassRuntime.makeGlassEffect(style: 0, tintColor: nil, isInteractive: false) {
+            self.legacyView = nil
+            self.legacyHighlightContainerView = nil
+            self.legacyHighlightClippingContext = nil
+            
+            let nativeView = UIVisualEffectView(effect: glassEffect)
+            self.nativeViewClippingContext = ClippingShapeContext(view: nativeView)
+            self.nativeView = nativeView
+            
+            let nativeParamsView = EffectSettingsContainerView(frame: CGRect())
+            self.nativeParamsView = nativeParamsView
+            
+            nativeParamsView.addSubview(nativeView)
+            
+            self.foregroundView = nil
+            self.shadowView = nil
+        } else {
+            self.legacyView = LegacyGlassView(frame: CGRect())
+            let legacyHighlightContainerView = UIView()
+            legacyHighlightContainerView.isUserInteractionEnabled = false
+            legacyHighlightContainerView.clipsToBounds = true
+            self.legacyHighlightContainerView = legacyHighlightContainerView
+            self.legacyHighlightClippingContext = ClippingShapeContext(view: legacyHighlightContainerView)
+            self.nativeView = nil
+            self.nativeViewClippingContext = nil
+            self.nativeParamsView = nil
+            self.foregroundView = UIImageView()
+            
+            self.shadowView = UIImageView()
+        }
         
         self.maskContainerView = UIView()
         self.maskContainerView.backgroundColor = .white
@@ -787,6 +948,50 @@ public class GlassBackgroundView: UIView {
                 //foregroundView.image = nil
                 #endif
                 transition.setAlpha(view: foregroundView, alpha: isVisible ? 1.0 : 0.0)
+            } else if let nativeView = self.nativeView {
+                if #available(iOS 26.0, *) {
+                    if !isVisible {
+                        if self.appliedNativeEffectState != nil {
+                            self.appliedNativeEffectState = nil
+                            if #available(iOS 26.1, *) {
+                                if transition.animation.isImmediate {
+                                    nativeView.effect = nil
+                                } else {
+                                    transition.animateView {
+                                        nativeView.effect = nil
+                                    }
+                                }
+                            } else {
+                                if transition.animation.isImmediate {
+                                    nativeView.effect = UIVisualEffect()
+                                } else {
+                                    transition.animateView {
+                                        nativeView.effect = UIVisualEffect()
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        let nativeTint = tintColor.nativeEffect(isDark: isDark)
+                        let nextState = (nativeTint.isClear, nativeTint.color, isInteractive)
+                        let matchesCurrent: Bool
+                        if let current = self.appliedNativeEffectState {
+                            matchesCurrent = current.isClear == nextState.0 && current.color == nextState.1 && current.isInteractive == nextState.2
+                        } else {
+                            matchesCurrent = false
+                        }
+                        if !matchesCurrent, let glassEffect = NativeGlassRuntime.makeGlassEffect(style: nativeTint.isClear ? 1 : 0, tintColor: nativeTint.color, isInteractive: isInteractive) {
+                            self.appliedNativeEffectState = nextState
+                            if transition.animation.isImmediate {
+                                nativeView.effect = glassEffect
+                            } else {
+                                transition.animateView {
+                                    nativeView.effect = glassEffect
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         
@@ -854,14 +1059,28 @@ public final class GlassBackgroundContainerView: UIView {
     /// Whether containers merge the glass shapes in them: native glass does, the custom implementation (before iOS 26, or
     /// `GlassBackgroundView.useCustomGlassImpl`) only stacks them.
     public static var mergesShapes: Bool {
+        if #available(iOS 26.0, *), !GlassBackgroundView.useCustomGlassImpl, NativeGlassRuntime.isSupported {
+            return true
+        }
         return false
     }
 
     public init(spacing: CGFloat = 7.0) {
         self.spacing = spacing
-        self.nativeView = nil
-        self.nativeParamsView = nil
-        self.legacyView = ContentView()
+        if #available(iOS 26.0, *), !GlassBackgroundView.useCustomGlassImpl, let effect = NativeGlassRuntime.makeGlassContainerEffect(spacing: spacing) {
+            let nativeView = UIVisualEffectView(effect: effect)
+            self.nativeView = nativeView
+            
+            let nativeParamsView = EffectSettingsContainerView(frame: CGRect())
+            self.nativeParamsView = nativeParamsView
+            nativeParamsView.addSubview(nativeView)
+            
+            self.legacyView = nil
+        } else {
+            self.nativeView = nil
+            self.nativeParamsView = nil
+            self.legacyView = ContentView()
+        }
         
         super.init(frame: CGRect())
         
@@ -1067,11 +1286,15 @@ private func legacyResizableImageMetrics(cornerRadii: GlassBackgroundView.Corner
 
 public extension GlassBackgroundView {
     static func generateLegacyShadowImage(cornerRadius: CGFloat, shadowInset: CGFloat = 32.0, shadowIntensity: CGFloat = 0.04, shadowBlur: CGFloat = 40.0) -> UIImage? {
+        let cacheKey = "sr_\(Int((cornerRadius * 100.0).rounded()))_\(Int((shadowInset * 10.0).rounded()))_\(Int((shadowIntensity * 1000.0).rounded()))_\(Int((shadowBlur * 10.0).rounded()))" as NSString
+        if let cached = legacyGlassImageCache.object(forKey: cacheKey) {
+            return cached
+        }
         let shadowInnerInset: CGFloat = 0.5
         let diameter = max(1.0, cornerRadius * 2.0)
         let size = CGSize(width: shadowInset * 2.0 + diameter, height: shadowInset * 2.0 + diameter)
         
-        return generateImage(size, rotatedContext: { size, context in
+        let image = generateImage(size, rotatedContext: { size, context in
             context.clear(CGRect(origin: CGPoint(), size: size))
             
             let shadowRect = CGRect(
@@ -1093,13 +1316,21 @@ public extension GlassBackgroundView {
             withLeftCapWidth: Int(shadowInset + cornerRadius),
             topCapHeight: Int(shadowInset + cornerRadius)
         )
+        if let image {
+            legacyGlassImageCache.setObject(image, forKey: cacheKey)
+        }
+        return image
     }
 
     static func generateLegacyShadowImage(cornerRadii: CornerRadii, shadowInset: CGFloat = 32.0, shadowIntensity: CGFloat = 0.04, shadowBlur: CGFloat = 40.0) -> UIImage? {
+        let cacheKey = "srr_\(Int((cornerRadii.topLeft * 100.0).rounded()))_\(Int((cornerRadii.topRight * 100.0).rounded()))_\(Int((cornerRadii.bottomLeft * 100.0).rounded()))_\(Int((cornerRadii.bottomRight * 100.0).rounded()))_\(Int((shadowInset * 10.0).rounded()))_\(Int((shadowIntensity * 1000.0).rounded()))_\(Int((shadowBlur * 10.0).rounded()))" as NSString
+        if let cached = legacyGlassImageCache.object(forKey: cacheKey) {
+            return cached
+        }
         let shadowInnerInset: CGFloat = 0.5
         let metrics = legacyResizableImageMetrics(cornerRadii: cornerRadii, inset: shadowInset)
 
-        return generateImage(metrics.imageSize, rotatedContext: { _, context in
+        let image = generateImage(metrics.imageSize, rotatedContext: { _, context in
             context.clear(CGRect(origin: CGPoint(), size: metrics.imageSize))
 
             let shadowRect = metrics.innerRect.insetBy(dx: shadowInnerInset, dy: shadowInnerInset)
@@ -1118,6 +1349,10 @@ public extension GlassBackgroundView {
             withLeftCapWidth: metrics.leftCapWidth,
             topCapHeight: metrics.topCapHeight
         )
+        if let image {
+            legacyGlassImageCache.setObject(image, forKey: cacheKey)
+        }
+        return image
     }
     
     static func generateLegacyGlassImage(size: CGSize, inset: CGFloat, borderWidthFactor: CGFloat = 1.0, isDark: Bool, fillColor: UIColor) -> UIImage {
@@ -1125,11 +1360,15 @@ public extension GlassBackgroundView {
         if size == .zero {
             size = CGSize(width: 2.0, height: 2.0)
         }
+        let glassCacheKey = "gr_\(Int((size.width * 10.0).rounded()))_\(Int((size.height * 10.0).rounded()))_\(Int((inset * 10.0).rounded()))_\(Int((borderWidthFactor * 100.0).rounded()))_\(isDark ? 1 : 0)_\(legacyColorCacheKey(fillColor, isDark: isDark))" as NSString
+        if let cached = legacyGlassImageCache.object(forKey: glassCacheKey) {
+            return cached
+        }
         let innerSize = size
         size.width += inset * 2.0
         size.height += inset * 2.0
         
-        return UIGraphicsImageRenderer(size: size).image { ctx in
+        let image = UIGraphicsImageRenderer(size: size).image { ctx in
             let context = ctx.cgContext
             
             context.clear(CGRect(origin: CGPoint(), size: size))
@@ -1311,14 +1550,20 @@ public extension GlassBackgroundView {
             }
             innerImage.draw(in: CGRect(origin: CGPoint(), size: size))
         }.stretchableImage(withLeftCapWidth: Int(size.width * 0.5), topCapHeight: Int(size.height * 0.5))
+        legacyGlassImageCache.setObject(image, forKey: glassCacheKey)
+        return image
     }
     
     static func generateLegacyGlassImage(cornerRadii: CornerRadii, inset: CGFloat, borderWidthFactor: CGFloat = 1.0, isDark: Bool, fillColor: UIColor) -> UIImage {
+        let glassCacheKey = "grr_\(Int((cornerRadii.topLeft * 100.0).rounded()))_\(Int((cornerRadii.topRight * 100.0).rounded()))_\(Int((cornerRadii.bottomLeft * 100.0).rounded()))_\(Int((cornerRadii.bottomRight * 100.0).rounded()))_\(Int((inset * 10.0).rounded()))_\(Int((borderWidthFactor * 100.0).rounded()))_\(isDark ? 1 : 0)_\(legacyColorCacheKey(fillColor, isDark: isDark))" as NSString
+        if let cached = legacyGlassImageCache.object(forKey: glassCacheKey) {
+            return cached
+        }
         let metrics = legacyResizableImageMetrics(cornerRadii: cornerRadii, inset: inset)
         let size = metrics.imageSize
         let innerRect = metrics.innerRect
 
-        return UIGraphicsImageRenderer(size: size).image { ctx in
+        let image = UIGraphicsImageRenderer(size: size).image { ctx in
             let context = ctx.cgContext
 
             context.clear(CGRect(origin: CGPoint(), size: size))
@@ -1411,6 +1656,8 @@ public extension GlassBackgroundView {
             context.resetClip()
             context.setBlendMode(.normal)
         }.stretchableImage(withLeftCapWidth: metrics.leftCapWidth, topCapHeight: metrics.topCapHeight)
+        legacyGlassImageCache.setObject(image, forKey: glassCacheKey)
+        return image
     }
 
     static func generateForegroundImage(size: CGSize, isDark: Bool, fillColor: UIColor) -> UIImage {

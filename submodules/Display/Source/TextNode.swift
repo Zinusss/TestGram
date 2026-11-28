@@ -2679,23 +2679,35 @@ open class TextNode: ASDisplayNode, TextNodeProtocol {
                     }
                     if image.renderingMode == .alwaysOriginal {
                         let imageRect = CGRect(origin: CGPoint(x: attachment.frame.midX - image.size.width * 0.5, y: attachment.frame.midY - image.size.height * 0.5 + 1.0), size: image.size).offsetBy(dx: lineFrame.minX, dy: lineFrame.minY)
-                        context.translateBy(x: imageRect.midX, y: imageRect.midY)
-                        context.scaleBy(x: 1.0, y: -1.0)
-                        context.translateBy(x: -imageRect.midX, y: -imageRect.midY)
-                        context.draw(image.cgImage!, in: imageRect)
-                        context.translateBy(x: imageRect.midX, y: imageRect.midY)
-                        context.scaleBy(x: 1.0, y: -1.0)
-                        context.translateBy(x: -imageRect.midX, y: -imageRect.midY)
+                        if let cgImage = image.cgImage {
+                            context.translateBy(x: imageRect.midX, y: imageRect.midY)
+                            context.scaleBy(x: 1.0, y: -1.0)
+                            context.translateBy(x: -imageRect.midX, y: -imageRect.midY)
+                            context.draw(cgImage, in: imageRect)
+                            context.translateBy(x: imageRect.midX, y: imageRect.midY)
+                            context.scaleBy(x: 1.0, y: -1.0)
+                            context.translateBy(x: -imageRect.midX, y: -imageRect.midY)
+                        } else {
+                            UIGraphicsPushContext(context)
+                            image.draw(in: imageRect)
+                            UIGraphicsPopContext()
+                        }
                     } else if let textColor {
                         if let tintedImage = generateTintedImage(image: image, color: textColor) {
                             let imageRect = CGRect(origin: CGPoint(x: attachment.frame.midX - tintedImage.size.width * 0.5, y: attachment.frame.midY - tintedImage.size.height * 0.5 + 1.0), size: tintedImage.size).offsetBy(dx: lineFrame.minX, dy: lineFrame.minY)
-                            context.translateBy(x: imageRect.midX, y: imageRect.midY)
-                            context.scaleBy(x: 1.0, y: -1.0)
-                            context.translateBy(x: -imageRect.midX, y: -imageRect.midY)
-                            context.draw(tintedImage.cgImage!, in: imageRect)
-                            context.translateBy(x: imageRect.midX, y: imageRect.midY)
-                            context.scaleBy(x: 1.0, y: -1.0)
-                            context.translateBy(x: -imageRect.midX, y: -imageRect.midY)
+                            if let cgImage = tintedImage.cgImage {
+                                context.translateBy(x: imageRect.midX, y: imageRect.midY)
+                                context.scaleBy(x: 1.0, y: -1.0)
+                                context.translateBy(x: -imageRect.midX, y: -imageRect.midY)
+                                context.draw(cgImage, in: imageRect)
+                                context.translateBy(x: imageRect.midX, y: imageRect.midY)
+                                context.scaleBy(x: 1.0, y: -1.0)
+                                context.translateBy(x: -imageRect.midX, y: -imageRect.midY)
+                            } else {
+                                UIGraphicsPushContext(context)
+                                tintedImage.draw(in: imageRect)
+                                UIGraphicsPopContext()
+                            }
                         }
                     }
                 }

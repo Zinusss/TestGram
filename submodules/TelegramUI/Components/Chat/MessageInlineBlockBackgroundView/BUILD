@@ -11,6 +11,7 @@ swift_library(
     ],
     deps = [
         "//submodules/Display",
+        "//submodules/AppBundle",
         "//submodules/Components/HierarchyTrackingLayer",
         "//submodules/TelegramCore",
         "//submodules/TelegramUI/Components/AnimationCache",

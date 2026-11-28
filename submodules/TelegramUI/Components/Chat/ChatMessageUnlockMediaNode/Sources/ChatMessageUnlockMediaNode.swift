@@ -250,7 +250,7 @@ public final class LoadingEffectView: UIView {
                 
                 let foregroundColor = UIColor(white: 1.0, alpha: min(1.0, baseAlpha * 4.0))
                 
-                if let shadowImage {
+                if let shadowImage, let shadowCgImage = shadowImage.cgImage {
                     UIGraphicsPushContext(context)
                     
                     for i in 0 ..< 2 {
@@ -261,7 +261,7 @@ public final class LoadingEffectView: UIView {
                         context.rotate(by: CGFloat(i == 0 ? 1.0 : -1.0) * CGFloat.pi * 0.5)
                         let adjustedRect = CGRect(origin: CGPoint(x: -shadowFrame.height * 0.5, y: -shadowFrame.width * 0.5), size: CGSize(width: shadowFrame.height, height: shadowFrame.width))
                         
-                        context.clip(to: adjustedRect, mask: shadowImage.cgImage!)
+                        context.clip(to: adjustedRect, mask: shadowCgImage)
                         context.setFillColor(foregroundColor.cgColor)
                         context.fill(adjustedRect)
                         

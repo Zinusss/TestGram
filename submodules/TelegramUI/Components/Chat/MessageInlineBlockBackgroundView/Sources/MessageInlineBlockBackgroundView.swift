@@ -158,7 +158,7 @@ private func generateGradient(gradientWidth: CGFloat, baseAlpha: CGFloat) -> UII
         
         let foregroundColor = UIColor(white: 1.0, alpha: min(1.0, baseAlpha * 4.0))
         
-        if let shadowImage = UIImage(named: "Stories/PanelGradient") {
+        if let shadowImage = UIImage(bundleImageName: "Stories/PanelGradient"), let shadowCgImage = shadowImage.cgImage {
             UIGraphicsPushContext(context)
             
             for i in 0 ..< 2 {
@@ -169,7 +169,7 @@ private func generateGradient(gradientWidth: CGFloat, baseAlpha: CGFloat) -> UII
                 context.rotate(by: CGFloat(i == 0 ? 1.0 : -1.0) * CGFloat.pi * 0.5)
                 let adjustedRect = CGRect(origin: CGPoint(x: -shadowFrame.height * 0.5, y: -shadowFrame.width * 0.5), size: CGSize(width: shadowFrame.height, height: shadowFrame.width))
                 
-                context.clip(to: adjustedRect, mask: shadowImage.cgImage!)
+                context.clip(to: adjustedRect, mask: shadowCgImage)
                 context.setFillColor(foregroundColor.cgColor)
                 context.fill(adjustedRect)
                 

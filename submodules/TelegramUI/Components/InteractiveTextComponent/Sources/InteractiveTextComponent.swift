@@ -12,16 +12,16 @@ import EmojiTextAttachmentView
 
 private let defaultFont = UIFont.systemFont(ofSize: 15.0)
 
-private let quoteIcon: UIImage = {
-    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Message/ReplyQuoteIcon"), color: .white)!
+private let quoteIcon: UIImage? = {
+    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Message/ReplyQuoteIcon"), color: .white)
 }()
 
-private let codeIcon: UIImage = {
-    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Message/TextCodeIcon"), color: .white)!
+private let codeIcon: UIImage? = {
+    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Message/TextCodeIcon"), color: .white)
 }()
 
-private let expandArrowIcon: UIImage = {
-    return generateTintedImage(image: UIImage(bundleImageName: "Item List/ExpandingItemVerticalRegularArrow"), color: .white)!
+private let expandArrowIcon: UIImage? = {
+    return generateTintedImage(image: UIImage(bundleImageName: "Item List/ExpandingItemVerticalRegularArrow"), color: .white)
 }()
 
 private func generateBlockMaskImage() -> UIImage {
@@ -2620,13 +2620,19 @@ final class TextContentItemLayer: SimpleLayer {
                         if let textColor {
                             if let tintedImage = generateTintedImage(image: image, color: textColor) {
                                 let imageRect = CGRect(origin: CGPoint(x: attachment.frame.midX - tintedImage.size.width * 0.5, y: attachment.frame.midY - tintedImage.size.height * 0.5 + 1.0), size: tintedImage.size).offsetBy(dx: lineFrame.minX, dy: lineFrame.minY)
-                                context.translateBy(x: imageRect.midX, y: imageRect.midY)
-                                context.scaleBy(x: 1.0, y: -1.0)
-                                context.translateBy(x: -imageRect.midX, y: -imageRect.midY)
-                                context.draw(tintedImage.cgImage!, in: imageRect)
-                                context.translateBy(x: imageRect.midX, y: imageRect.midY)
-                                context.scaleBy(x: 1.0, y: -1.0)
-                                context.translateBy(x: -imageRect.midX, y: -imageRect.midY)
+                                if let cgImage = tintedImage.cgImage {
+                                    context.translateBy(x: imageRect.midX, y: imageRect.midY)
+                                    context.scaleBy(x: 1.0, y: -1.0)
+                                    context.translateBy(x: -imageRect.midX, y: -imageRect.midY)
+                                    context.draw(cgImage, in: imageRect)
+                                    context.translateBy(x: imageRect.midX, y: imageRect.midY)
+                                    context.scaleBy(x: 1.0, y: -1.0)
+                                    context.translateBy(x: -imageRect.midX, y: -imageRect.midY)
+                                } else {
+                                    UIGraphicsPushContext(context)
+                                    tintedImage.draw(in: imageRect)
+                                    UIGraphicsPopContext()
+                                }
                             }
                         }
                     }
@@ -3154,7 +3160,7 @@ final class TextContentItemLayer: SimpleLayer {
                 blockExpandArrow = SimpleLayer()
                 self.blockExpandArrow = blockExpandArrow
                 self.addSublayer(blockExpandArrow)
-                blockExpandArrow.contents = expandArrowIcon.cgImage
+                blockExpandArrow.contents = expandArrowIcon?.cgImage
             }
             blockExpandArrow.layerTintColor = blockQuote.tintColor.cgColor
             
@@ -3225,7 +3231,8 @@ final class TextContentItemLayer: SimpleLayer {
             }
             
             if let isCollapsed = blockQuote.isCollapsed {
-                let expandArrowFrame = CGRect(origin: CGPoint(x: blockBackgroundFrame.maxX - 6.0 - expandArrowIcon.size.width, y: blockBackgroundFrame.maxY - 3.0 - expandArrowIcon.size.height), size: expandArrowIcon.size)
+                let expandArrowSize = expandArrowIcon?.size ?? CGSize(width: 12.0, height: 12.0)
+                let expandArrowFrame = CGRect(origin: CGPoint(x: blockBackgroundFrame.maxX - 6.0 - expandArrowSize.width, y: blockBackgroundFrame.maxY - 3.0 - expandArrowSize.height), size: expandArrowSize)
                 animation.animator.updatePosition(layer: blockExpandArrow, position: expandArrowFrame.center, completion: nil)
                 animation.animator.updateBounds(layer: blockExpandArrow, bounds: CGRect(origin: CGPoint(), size: expandArrowFrame.size), completion: nil)
                 animation.animator.updateTransform(layer: blockExpandArrow, transform: CATransform3DMakeRotation(isCollapsed ? 0.0 : CGFloat.pi, 0.0, 0.0, 1.0), completion: nil)

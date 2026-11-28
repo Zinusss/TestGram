@@ -31,15 +31,22 @@ public func renderSettingsIcon(name: String, scaleFactor: CGFloat = 1.0, backgro
                         
             context.setBlendMode(.normal)
             
-            if let image = UIImage(bundleImageName: name), let maskImage = image.cgImage {
+            if let image = UIImage(bundleImageName: name) {
                 let imageSize = CGSize(width: image.size.width * scaleFactor, height: image.size.height * scaleFactor)
                 let imageRect = CGRect(origin: CGPoint(x: (bounds.width - imageSize.width) * 0.5, y: (bounds.height - imageSize.height) * 0.5), size: imageSize)
                 
-                context.saveGState()
-                context.clip(to: imageRect, mask: maskImage)
-                context.setFillColor(UIColor.white.cgColor)
-                context.fill(imageRect)
-                context.restoreGState()
+                if let maskImage = image.cgImage {
+                    context.saveGState()
+                    context.clip(to: imageRect, mask: maskImage)
+                    context.setFillColor(UIColor.white.cgColor)
+                    context.fill(imageRect)
+                    context.restoreGState()
+                } else {
+                    UIGraphicsPushContext(context)
+                    UIColor.white.setFill()
+                    image.withRenderingMode(.alwaysTemplate).draw(in: imageRect)
+                    UIGraphicsPopContext()
+                }
             }
             
             let outerPath = UIBezierPath(rect: CGRect(origin: .zero, size: size))
@@ -55,14 +62,21 @@ public func renderSettingsIcon(name: String, scaleFactor: CGFloat = 1.0, backgro
             context.fill(CGRect(origin: .zero, size: size))
             context.restoreGState()
         } else {
-            if let image = UIImage(bundleImageName: name), let cgImage = image.cgImage {
+            if let image = UIImage(bundleImageName: name) {
                 let imageSize: CGSize
                 if scaleFactor == 1.0 {
                     imageSize = size
                 } else {
                     imageSize = CGSize(width: image.size.width * scaleFactor, height: image.size.height * scaleFactor)
                 }
-                context.draw(cgImage, in: CGRect(origin: CGPoint(x: (bounds.width - imageSize.width) * 0.5, y: (bounds.height - imageSize.height) * 0.5), size: imageSize))
+                let imageRect = CGRect(origin: CGPoint(x: (bounds.width - imageSize.width) * 0.5, y: (bounds.height - imageSize.height) * 0.5), size: imageSize)
+                if let cgImage = image.cgImage {
+                    context.draw(cgImage, in: imageRect)
+                } else {
+                    UIGraphicsPushContext(context)
+                    image.draw(in: imageRect)
+                    UIGraphicsPopContext()
+                }
             }
         }
     })

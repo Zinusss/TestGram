@@ -46,43 +46,67 @@ final class GGMiniChatPreviewItem: ListViewItem, ItemListItem {
     }
 
     func nodeConfiguredForParams(async: @escaping (@escaping () -> Void) -> Void, params: ListViewItemLayoutParams, synchronousLoads: Bool, neighbors: ListViewItemNeighbors, completion: @escaping (ListViewItemNode, @escaping () -> (Signal<Void, NoError>?, (ListViewItemApply) -> Void)) -> Void) {
-        Queue.mainQueue().async {
+        let neighborSpec = itemListNeighbors(item: self, topFacet: neighbors.previous?.base(ItemListNeighborFacet.self), bottomFacet: neighbors.next?.base(ItemListNeighborFacet.self))
+        let perform = {
             let node = GGMiniChatPreviewItemNode()
             // The message items are built and laid out synchronously here (main queue), so the
             // feature's draft state covers their theme images and layout hooks.
             var result: (ListViewItemNodeLayout, () -> Void)?
             self.draftScope {
-                result = node.asyncLayout()(self, params, itemListNeighbors(item: self, topFacet: neighbors.previous?.base(ItemListNeighborFacet.self), bottomFacet: neighbors.next?.base(ItemListNeighborFacet.self)))
+                result = node.asyncLayout()(self, params, neighborSpec)
             }
-            guard let (layout, apply) = result else {
-                return
+            if let (layout, apply) = result {
+                node.contentSize = layout.contentSize
+                node.insets = layout.insets
+
+                completion(node, {
+                    return (nil, { _ in apply() })
+                })
+            } else {
+                node.contentSize = CGSize(width: params.width, height: self.height)
+                node.insets = itemListNeighborsGroupedInsets(neighborSpec, params)
+                completion(node, {
+                    return (nil, { _ in })
+                })
             }
-
-            node.contentSize = layout.contentSize
-            node.insets = layout.insets
-
-            completion(node, {
-                return (nil, { _ in apply() })
-            })
+        }
+        async {
+            if Queue.mainQueue().isCurrent() {
+                perform()
+            } else {
+                Queue.mainQueue().async(perform)
+            }
         }
     }
 
     func updateNode(async: @escaping (@escaping () -> Void) -> Void, node: @escaping () -> ListViewItemNode, params: ListViewItemLayoutParams, neighbors: ListViewItemNeighbors, animation: ListViewItemUpdateAnimation, completion: @escaping (ListViewItemNodeLayout, @escaping (ListViewItemApply) -> Void) -> Void) {
-        Queue.mainQueue().async {
+        let neighborSpec = itemListNeighbors(item: self, topFacet: neighbors.previous?.base(ItemListNeighborFacet.self), bottomFacet: neighbors.next?.base(ItemListNeighborFacet.self))
+        let perform = {
             guard let nodeValue = node() as? GGMiniChatPreviewItemNode else {
+                let fallbackLayout = ListViewItemNodeLayout(contentSize: CGSize(width: params.width, height: self.height), insets: itemListNeighborsGroupedInsets(neighborSpec, params))
+                completion(fallbackLayout, { _ in })
                 return
             }
             let makeLayout = nodeValue.asyncLayout()
             var result: (ListViewItemNodeLayout, () -> Void)?
             self.draftScope {
-                result = makeLayout(self, params, itemListNeighbors(item: self, topFacet: neighbors.previous?.base(ItemListNeighborFacet.self), bottomFacet: neighbors.next?.base(ItemListNeighborFacet.self)))
+                result = makeLayout(self, params, neighborSpec)
             }
-            guard let (layout, apply) = result else {
-                return
+            if let (layout, apply) = result {
+                completion(layout, { _ in
+                    apply()
+                })
+            } else {
+                let fallbackLayout = ListViewItemNodeLayout(contentSize: CGSize(width: params.width, height: self.height), insets: itemListNeighborsGroupedInsets(neighborSpec, params))
+                completion(fallbackLayout, { _ in })
             }
-            completion(layout, { _ in
-                apply()
-            })
+        }
+        async {
+            if Queue.mainQueue().isCurrent() {
+                perform()
+            } else {
+                Queue.mainQueue().async(perform)
+            }
         }
     }
 }
@@ -322,12 +346,13 @@ private final class GGMiniChatPreviewItemNode: ListViewItemNode {
         } else {
             for i in 0 ..< items.count {
                 var createdNode: ListViewItemNode?
-                items[i].nodeConfiguredForParams(async: { $0() }, params: params, synchronousLoads: false, neighbors: ListViewItemNeighbors(previous: i == 0 ? nil : items[i - 1].neighborDescriptor, next: i == (items.count - 1) ? nil : items[i + 1].neighborDescriptor), completion: { node, apply in
+                items[i].nodeConfiguredForParams(async: { $0() }, params: params, synchronousLoads: true, neighbors: ListViewItemNeighbors(previous: i == 0 ? nil : items[i - 1].neighborDescriptor, next: i == (items.count - 1) ? nil : items[i + 1].neighborDescriptor), completion: { node, apply in
                     createdNode = node
+                    node.frame = CGRect(origin: node.frame.origin, size: node.contentSize)
+                    node.isUserInteractionEnabled = false
                     apply().1(ListViewItemApply())
                 })
                 if let createdNode {
-                    createdNode.isUserInteractionEnabled = false
                     nodes.append(createdNode)
                 }
             }

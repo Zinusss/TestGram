@@ -184,6 +184,7 @@ jobs:
       - name: Publish to GitHub Releases (v13.1.1-fix)
         uses: softprops/action-gh-release@v2
         if: success()
+        continue-on-error: true
         with:
           tag_name: v13.1.1-fix
           name: Ghostgram iOS v13.1.1 (Chat & Settings Crash Fixes)
